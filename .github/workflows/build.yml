@@ -1,0 +1,136 @@
+name: Build
+
+# Derleme ve test başarısız olursa "builds" dalına HİÇBİR ŞEY yazılmaz:
+# yayınlama ayrı bir iş (publish) olarak yalnızca build işi başarılıysa çalışır.
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - '**.md'
+      - 'sources.json'   # adres değişikliği yeniden derleme gerektirmez
+      - 'status.json'
+      - 'scripts/sources_tool.py'
+      - '.github/workflows/sources.yml'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # modül sürümleri için commit geçmişi gerekir
+
+      - name: sources.json biçimini doğrula
+        run: python3 scripts/sources_tool.py validate
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle önbelleği
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Modül sürümlerini hesapla
+        # Her modül için: o modülü (ya da ortak shared/ kodunu) değiştiren commit sayısı.
+        # Yalnızca değişen eklentilerin sürümü artar; uygulama yalnızca onlar için güncelleme önerir.
+        run: |
+          for dir in */; do
+            name="${dir%/}"
+            [ -f "$name/build.gradle.kts" ] || continue
+            count=$(git rev-list --count HEAD -- "$name" shared build.gradle.kts)
+            var="CS_VERSION_$(echo "$name" | tr '[:lower:]' '[:upper:]')"
+            echo "$var=$count" >> "$GITHUB_ENV"
+            echo "$name -> sürüm $count"
+          done
+
+      - name: Test + derleme
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon test make makePluginsJson
+
+      - name: Çıktıları doğrula ve topla
+        run: |
+          set -e
+          mkdir -p dist
+          cp ./*/build/*.cs3 dist/
+          cp build/plugins.json dist/
+          sed "s#KULLANICI_ADI/PersonalCloudStreamRepo#${GITHUB_REPOSITORY}#g" repo.json > dist/repo.json
+          python3 - <<'PY'
+          import glob, json, os
+          plugins = json.load(open("dist/plugins.json", encoding="utf-8"))
+          assert plugins, "plugins.json boş"
+          for p in plugins:
+              name = os.path.basename(p["url"])
+              assert os.path.isfile(os.path.join("dist", name)), f"{name} bulunamadı"
+              print(p["name"], "v%s" % p["version"], "->", name)
+          assert glob.glob("dist/*.cs3"), ".cs3 dosyası yok"
+          json.load(open("dist/repo.json", encoding="utf-8"))
+          PY
+
+      - name: Çıktıları yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Çıktıları indir
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: builds dalına yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$remote" builds >/dev/null 2>&1; then
+            git clone --quiet --branch builds --depth 1 "$remote" builds
+            existing=1
+          else
+            mkdir builds && git -C builds init --quiet -b builds && git -C builds remote add origin "$remote"
+            existing=0
+          fi
+          cd builds
+          # Eski .cs3 dosyaları yalnızca YENİLERİ hazırken, yani derleme başarılı olduktan sonra silinir.
+          rm -f ./*.cs3
+          cp ../dist/* .
+          git config user.email "actions@github.com"
+          git config user.name "GitHub Actions"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "builds dalında değişiklik yok."
+            exit 0
+          fi
+          if [ "$existing" = 1 ]; then
+            git commit --quiet --amend -m "Build $GITHUB_SHA"
+            git push --force-with-lease origin builds
+          else
+            git commit --quiet -m "Build $GITHUB_SHA"
+            git push origin builds
+          fi

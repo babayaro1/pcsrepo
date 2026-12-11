@@ -71,6 +71,15 @@ class OpenMoviesProvider : DynamicMainAPI(SPEC) {
         ),
     )
 
+    /**
+     * CloudStream, SearchResponse/LoadResponse adreslerini otomatik "https://<mainUrl>/<id>" biçimine
+     * çevirebilir. Bu yüzden gelen değerden yalnızca son yol parçasını (kimliği) alıp eşleştiririz.
+     */
+    private fun findFilm(ref: String): Film? {
+        val id = ref.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+        return catalog.firstOrNull { it.id == id }
+    }
+
     private fun Film.toSearchResponse(): SearchResponse =
         newMovieSearchResponse(title, id, TvType.Movie) { this.year = this@toSearchResponse.year }
 
@@ -86,7 +95,7 @@ class OpenMoviesProvider : DynamicMainAPI(SPEC) {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val film = catalog.firstOrNull { it.id == url } ?: throw ErrorLoadingException("Film bulunamadı")
+        val film = findFilm(url) ?: throw ErrorLoadingException("Film bulunamadı: $url")
         return newMovieLoadResponse(film.title, film.id, TvType.Movie, film.id) {
             year = film.year
             plot = film.plot
@@ -99,7 +108,7 @@ class OpenMoviesProvider : DynamicMainAPI(SPEC) {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit,
     ): Boolean {
-        val film = catalog.firstOrNull { it.id == data } ?: return false
+        val film = findFilm(data) ?: return false
         return withSource { base ->
             callback(
                 newExtractorLink(name, film.title, base + film.path, ExtractorLinkType.VIDEO) {

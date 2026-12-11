@@ -1,0 +1,24 @@
+[
+    {
+        "fileHash": "sha256-76649e221cbef7c1916a5f6b379e26f09d3dc1bbde536bffe64e022a4137d4e0",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/babayaro1/pcsrepo",
+        "fileSize": 73523,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "keyiflerolsun",
+            "muratcesmecioglu",
+            "PersonalCloudStreamRepo"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 6,
+        "internalName": "DiziPal",
+        "description": "[v6] en yeni dizileri g\u00fcvenli ve h\u0131zl\u0131 \u015fekilde sunar. Adres sources.json'dan gelir.",
+        "url": "https://raw.githubusercontent.com/babayaro1/pcsrepo/builds/DiziPal.cs3",
+        "name": "DiziPal"
+    }
+]

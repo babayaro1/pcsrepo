@@ -40,8 +40,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Android SDK lisansları
+        # ubuntu-latest imajında Android SDK hazır gelir (ANDROID_HOME); yalnızca lisansları kabul et.
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Gradle önbelleği
         uses: gradle/actions/setup-gradle@v4

@@ -4,6 +4,7 @@ package com.personalrepo.dizipal
 
 import com.personalrepo.shared.DynamicMainAPI
 import com.personalrepo.shared.SourceSpec
+import com.personalrepo.shared.BrowserFetcher
 
 import android.util.Log
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -18,7 +19,6 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.fixUrlNull
 import com.lagradost.cloudstream3.mainPageOf
-import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
@@ -27,15 +27,16 @@ import com.lagradost.cloudstream3.newMovieSearchResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
-import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.io.IOException
+import java.net.URI
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 class DiziPalProvider : DynamicMainAPI(SPEC) {
     override var name                 = "DiziPal"
@@ -49,66 +50,48 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     override var sequentialMainPageDelay       = 150L
     override var sequentialMainPageScrollDelay = 150L
 
-    // ! CloudFlare v2
-    private val cloudflareKiller by lazy { CloudflareKiller() }
-    private val interceptor      by lazy { CloudflareInterceptor(cloudflareKiller) }
+    /** OkHttp'nin Cloudflare tarafından engellendiği alan adları: bunlar için doğrudan tarayıcı kullanılır. */
+    private val browserHosts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    private fun looksLikeChallenge(code: Int, cfMitigated: String?, body: String): Boolean {
+        if (cfMitigated.equals("challenge", ignoreCase = true)) return true
+        if (code != 403 && code != 503) return false
+        return body.contains("Just a moment", ignoreCase = true) ||
+            body.contains("challenges.cloudflare.com", ignoreCase = true) ||
+            body.contains("cf-chl-", ignoreCase = true)
+    }
 
     /**
-     * Cloudflare doğrulamasını yalnızca BİR kez ve sırayla çözer.
-     *
-     * Eskiden ana sayfadaki 13 kategorinin her biri ayrı ayrı gizli WebView açıp ~60 sn bekliyordu.
-     * WebView'ı eski/kısıtlı olan cihazlarda (özellikle Android TV) doğrulama geçilemediği için
-     * istekler üst üste binip uygulamanın 120 sn'lik süresini aşıyor ve "Timed out waiting for
-     * 120000 ms" hatası çıkıyordu. Artık:
-     *  - aynı anda yalnızca bir çözüm denemesi yapılır, diğerleri onun kazandığı çerezi kullanır;
-     *  - deneme başarısız olursa bir süre yeni WebView açılmaz, istek hemen anlaşılır bir hatayla döner.
+     * Sayfayı önce normal HTTP ile ister. Cloudflare engellerse (bazı ağlarda, ör. TV'nin bağlı olduğu ev
+     * internetinde) aynı isteği gizli tarayıcının içinden yapar ve o alan adı için bundan sonra hep tarayıcıyı
+     * kullanır. CloudflareKiller kullanılmaz: o, hiç oluşmayan cf_clearance çerezini bekleyip zaman aşımına düşüyordu.
      */
-    class CloudflareInterceptor(private val cloudflareKiller: CloudflareKiller): Interceptor {
-        private val solveLock = Any()
-
-        @Volatile
-        private var failedUntil = 0L
-
-        private fun isChallenge(response: Response): Boolean {
-            if (response.header("Cf-Mitigated").equals("challenge", ignoreCase = true)) return true
-            if (response.code != 403 && response.code != 503) return false
-            val bodyText = response.peekBody(256 * 1024).string()
-            return bodyText.contains("Just a moment", ignoreCase = true) ||
-                bodyText.contains("challenges.cloudflare.com", ignoreCase = true) ||
-                bodyText.contains("cf-chl-", ignoreCase = true)
-        }
-
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val request  = chain.request()
-            val response = chain.proceed(request)
-            if (!isChallenge(response)) return response
-            response.close()
-
-            if (System.currentTimeMillis() < failedUntil) throw IOException(CF_FAILED_MESSAGE)
-
-            synchronized(solveLock) {
-                // Beklerken başka bir istek doğrulamayı geçmiş olabilir; CloudflareKiller
-                // kayıtlı çerez varsa WebView açmadan onu kullanır.
-                if (System.currentTimeMillis() < failedUntil) throw IOException(CF_FAILED_MESSAGE)
-                val solved = cloudflareKiller.intercept(chain)
-                if (isChallenge(solved)) {
-                    solved.close()
-                    failedUntil = System.currentTimeMillis() + CF_RETRY_COOLDOWN_MS
-                    Log.w("DiziPal", "Cloudflare doğrulaması geçilemedi: ${request.url.host}")
-                    throw IOException(CF_FAILED_MESSAGE)
-                }
-                failedUntil = 0L
-                return solved
+    private suspend fun fetchText(
+        url: String,
+        base: String,
+        method: String = "GET",
+        body: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): String {
+        val host = URI(url).host ?: ""
+        if (host !in browserHosts) {
+            val headers = getHeaders(base) + extraHeaders
+            val res = if (method == "POST") {
+                app.post(
+                    url, headers = headers, timeout = HTTP_TIMEOUT_S,
+                    requestBody = (body ?: "").toRequestBody("application/json; charset=utf-8".toMediaType())
+                )
+            } else {
+                app.get(url, headers = headers, timeout = HTTP_TIMEOUT_S)
             }
+            val text = res.text
+            if (!looksLikeChallenge(res.code, res.headers["Cf-Mitigated"], text)) return text
+            Log.w("DiziPal", "Cloudflare doğrudan isteği engelledi, tarayıcıya geçiliyor: $host")
+            browserHosts.add(host)
         }
-
-        private companion object {
-            const val CF_RETRY_COOLDOWN_MS = 2 * 60 * 1000L
-            const val CF_FAILED_MESSAGE =
-                "DiziPal Cloudflare doğrulaması bu cihazda geçilemedi. " +
-                    "\"Tarayıcıda aç\" ile siteyi bir kez açıp doğrulamayı tamamlayın, sonra " +
-                    "\"Yeniden bağlan\"a basın. Sorun sürerse Android System WebView'ı güncelleyin."
-        }
+        val r = BrowserFetcher.fetch(url, method, extraHeaders, body)
+        if (looksLikeChallenge(r.status, null, r.body)) throw IOException(CF_FAILED_MESSAGE)
+        return r.body
     }
 
     override val mainPage = mainPageOf(
@@ -145,9 +128,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             categoryUrl
         }
 
-        val document = app.get(
-            url, timeout = 10000, interceptor = interceptor, headers = getHeaders(base)
-        ).document
+        val document = Jsoup.parse(fetchText(url, base), url)
 
         val home = mutableListOf<SearchResponse>()
 
@@ -220,21 +201,21 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             val jsonPayload = jacksonObjectMapper().writeValueAsString(
                 mapOf("action" to "searchContent", "params" to listOf(query))
             )
-            val responseRaw = app.post(
+            val responseText = fetchText(
                 "${base}/api/mj",
-                headers = mapOf(
+                base,
+                method = "POST",
+                body = jsonPayload,
+                extraHeaders = mapOf(
                     "Content-Type" to "application/json",
                     "Accept" to "application/json, text/plain, */*",
                     "Referer" to "${base}/",
-                    "Origin" to base,
-                    "User-Agent" to (WebViewResolver.webViewUserAgent ?: FALLBACK_USER_AGENT)
-                ),
-                interceptor = interceptor,
-                requestBody = jsonPayload.toRequestBody("application/json; charset=utf-8".toMediaType())
+                    "Origin" to base
+                )
             )
 
             val mapper = jacksonObjectMapper()
-            val rootNode = mapper.readTree(responseRaw.text)
+            val rootNode = mapper.readTree(responseText)
             val resultArrayNode = rootNode.get("result")
 
             if (resultArrayNode == null || !resultArrayNode.isArray) {
@@ -253,7 +234,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
 
     override suspend fun load(url: String): LoadResponse? = withSource { base ->
         val targetUrl = resolveTargetUrl(base, url)
-        val document = app.get(targetUrl, interceptor = interceptor, headers = getHeaders(base)).document
+        val document = Jsoup.parse(fetchText(targetUrl, base), targetUrl)
         val html = document.html()
 
         val isSeries = targetUrl.contains("/series/")
@@ -404,8 +385,8 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     ): Boolean = withSource { base ->
         val targetUrl = resolveTargetUrl(base, data)
         Log.d("DiziPal", "--> loadLinks ÇAĞRILDI. Gelen URL: $targetUrl")
-        val response = app.get(targetUrl, interceptor = interceptor, headers = getHeaders(base))
-        val html = response.text
+        val html = fetchText(targetUrl, base)
+        val pageDoc = Jsoup.parse(html, targetUrl)
 
         // 1. Yeni Next.js / React RSC içinden şifreli verileri çek
         val ctMatch   = Regex("""\\*"ciphertext\\*"\s*:\s*\\*"([^\\"]+)\\*"""").find(html)?.groupValues?.get(1)
@@ -421,12 +402,12 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             decryptDizipalParams(ctMatch, ivMatch, saltMatch, passphrase)
         } else {
             // Fallback: Eski DOM veya doğrudan iframe ara
-            val encryptedText = response.document.selectFirst("div[data-rm-k=true]")?.text() ?: ""
+            val encryptedText = pageDoc.selectFirst("div[data-rm-k=true]")?.text() ?: ""
             if (encryptedText.isNotEmpty()) {
                 decryptDizipalData(encryptedText)
             } else {
                 Log.w("DiziPal", "--> DİKKAT: Şifreli veri DOM'da YOK! Fallback iframe aranıyor...")
-                response.document.selectFirst("iframe")?.attr("src") ?: ""
+                pageDoc.selectFirst("iframe")?.attr("src") ?: ""
             }
         }
 
@@ -545,6 +526,11 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     }
 
     companion object {
+        private const val HTTP_TIMEOUT_S = 15L
+        private const val CF_FAILED_MESSAGE =
+            "DiziPal: site bu ağda hem uygulamayı hem tarayıcıyı engelliyor (Cloudflare). " +
+                "\"Tarayıcıda aç\" ile siteyi bir kez açıp doğrulamayı tamamlayın, sonra \"Yeniden bağlan\"a basın."
+
         private const val FALLBACK_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 

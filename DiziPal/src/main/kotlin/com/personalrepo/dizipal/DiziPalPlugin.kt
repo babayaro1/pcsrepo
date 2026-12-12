@@ -3,6 +3,7 @@ package com.personalrepo.dizipal
 import android.content.Context
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.personalrepo.shared.BrowserFetcher
 import com.personalrepo.shared.SourcesDialog
 import com.personalrepo.shared.SourcesRuntime
 
@@ -10,6 +11,7 @@ import com.personalrepo.shared.SourcesRuntime
 class DiziPalPlugin : Plugin() {
     override fun load(context: Context) {
         SourcesRuntime.init(context, BuildConfig.SOURCES_URL)
+        BrowserFetcher.init(context)
 
         registerMainAPI(DiziPalProvider())
         registerExtractorAPI(DizipalPlayer())

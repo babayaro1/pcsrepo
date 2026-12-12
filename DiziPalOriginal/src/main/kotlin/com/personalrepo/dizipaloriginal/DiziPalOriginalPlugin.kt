@@ -1,4 +1,4 @@
-package com.personalrepo.jetfilmizle
+package com.personalrepo.dizipaloriginal
 
 import android.content.Context
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
@@ -7,13 +7,12 @@ import com.personalrepo.shared.SourcesDialog
 import com.personalrepo.shared.SourcesRuntime
 
 @CloudstreamPlugin
-class JetFilmizlePlugin : Plugin() {
+class DiziPalOriginalPlugin : Plugin() {
     override fun load(context: Context) {
         SourcesRuntime.init(context, BuildConfig.SOURCES_URL)
 
-        registerMainAPI(JetFilmizleProvider())
-        registerExtractorAPI(PixelDrain())
+        registerMainAPI(DiziPalOriginalProvider())
 
-        openSettings = { ctx -> SourcesDialog.show(ctx, listOf(JetFilmizleProvider.SPEC)) }
+        openSettings = { ctx -> SourcesDialog.show(ctx, listOf(DiziPalOriginalProvider.SPEC)) }
     }
 }

@@ -1,23 +1,14 @@
 {
-  "generatedAt": "2026-12-12T00:03:05Z",
+  "generatedAt": "2026-12-12T00:20:46Z",
   "sources": {
-    "open_movies": {
-      "url": "https://download.blender.org",
-      "checkedAt": "2026-12-12T00:03:05Z",
+    "dizipal_original": {
+      "url": "https://dizipal1.rest",
+      "checkedAt": "2026-12-12T00:20:46Z",
       "httpStatus": 200,
       "state": "ok",
       "error": null,
       "ok": true,
-      "responseMs": 328
-    },
-    "jetfilmizle": {
-      "url": "https://jetfilmizle.eu",
-      "checkedAt": "2026-12-12T00:03:05Z",
-      "httpStatus": 200,
-      "state": "ok",
-      "error": null,
-      "ok": true,
-      "responseMs": 305
+      "responseMs": 157
     }
   }
 }

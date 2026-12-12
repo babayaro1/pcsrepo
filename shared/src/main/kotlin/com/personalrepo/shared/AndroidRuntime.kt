@@ -40,7 +40,7 @@ object SourcesRuntime {
 
 /** Eklenti ayarları: kaynak durumunu gösterir, "Yenile" ile önbelleği geçersiz kılıp yeniden çeker. */
 object SourcesDialog {
-    fun show(context: Context, specs: List<SourceSpec>, force: Boolean = false) {
+    fun show(context: Context, specs: List<SourceSpec>, force: Boolean = false, versionLabel: String? = null) {
         val ui = Handler(Looper.getMainLooper())
         ui.post {
             Toast.makeText(
@@ -63,9 +63,11 @@ object SourcesDialog {
             ui.post {
                 try {
                     AlertDialog.Builder(context)
-                        .setTitle("Kaynak durumu")
-                        .setMessage(lines.joinToString("\n\n"))
-                        .setPositiveButton("Yenile") { _, _ -> show(context, specs, force = true) }
+                        .setTitle(if (versionLabel != null) "Kaynak durumu · $versionLabel" else "Kaynak durumu")
+                        .setMessage(
+                            (listOfNotNull(versionLabel?.let { "Eklenti sürümü: $it" }) + lines).joinToString("\n\n")
+                        )
+                        .setPositiveButton("Yenile") { _, _ -> show(context, specs, force = true, versionLabel = versionLabel) }
                         .setNegativeButton("Kapat", null)
                         .show()
                 } catch (e: Exception) {

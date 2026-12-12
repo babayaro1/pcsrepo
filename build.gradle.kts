@@ -50,8 +50,15 @@ subprojects {
 
     // CI, her modül için "git commit sayısı" tabanlı tek yönlü artan sürüm verir (CS_VERSION_<MODÜL>).
     // Böylece yalnızca değişen eklentiler uygulamada "güncelleme var" olarak görünür.
+    val ciVersion = System.getenv("CS_VERSION_${project.name.uppercase()}")?.toIntOrNull()
+    // Kısa commit kimliği: TV/telefonda hangi derlemenin yüklü olduğunu kesin görmek için.
+    val shortSha = System.getenv("GITHUB_SHA")?.take(7)
+
     afterEvaluate {
-        System.getenv("CS_VERSION_${project.name.uppercase()}")?.toIntOrNull()?.let { version = it }
+        ciVersion?.let { version = it }
+        // Sürüm, CloudStream'in eklenti listesinde açıklamanın başında görünür: "[v4] ..."
+        val cs = extensions.getByName<CloudstreamExtension>("cloudstream")
+        cs.description?.let { if (!it.startsWith("[v")) cs.description = "[v$version] $it" }
     }
 
     android {
@@ -62,6 +69,8 @@ subprojects {
             compileSdkVersion(35)
             targetSdk = 35
             buildConfigField("String", "SOURCES_URL", "\"$sourcesUrl\"")
+            val versionLabel = (ciVersion?.let { "v$it" } ?: "yerel derleme") + (shortSha?.let { " ($it)" } ?: "")
+            buildConfigField("String", "PLUGIN_VERSION", "\"$versionLabel\"")
         }
 
         buildFeatures.buildConfig = true

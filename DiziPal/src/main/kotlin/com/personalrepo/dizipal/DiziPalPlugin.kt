@@ -14,6 +14,8 @@ class DiziPalPlugin : Plugin() {
         registerMainAPI(DiziPalProvider())
         registerExtractorAPI(DizipalPlayer())
 
-        openSettings = { ctx -> SourcesDialog.show(ctx, listOf(DiziPalProvider.SPEC)) }
+        openSettings = { ctx ->
+            SourcesDialog.show(ctx, listOf(DiziPalProvider.SPEC), versionLabel = BuildConfig.PLUGIN_VERSION)
+        }
     }
 }

@@ -17,6 +17,7 @@ data class SourceSpec(
     val identityMarker: String,
     val probePath: String = "/",
     val displayName: String = key,
+    val acceptCloudflareChallenge: Boolean = false,
 ) {
     init {
         require(identityMarker.isNotBlank()) { "identityMarker boş olamaz: adres doğrulaması için zorunlu" }
@@ -166,7 +167,15 @@ class SourceResolver(
         } catch (e: FetchException) {
             return describe(e)
         }
-        if (response.status !in 200..299) return "HTTP ${response.status}"
+        if (response.status !in 200..299) {
+            val isCfChallenge = spec.acceptCloudflareChallenge &&
+                response.status in listOf(403, 503) &&
+                (response.body.contains("challenges.cloudflare.com", ignoreCase = true) ||
+                    response.body.contains("Just a moment", ignoreCase = true) ||
+                    response.body.contains("cf-chl-", ignoreCase = true))
+            if (isCfChallenge) return null
+            return "HTTP ${response.status}"
+        }
         if (!response.body.contains(spec.identityMarker, ignoreCase = true)) {
             return "kimlik doğrulaması başarısız: sayfa beklenen içeriği taşımıyor, adres yetkili kaynağa ait görünmüyor"
         }

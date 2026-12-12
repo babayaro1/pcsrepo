@@ -19,6 +19,7 @@ import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.fixUrlNull
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.network.CloudflareKiller
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newMovieLoadResponse
@@ -34,6 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import java.io.IOException
 
 class DiziPalProvider : DynamicMainAPI(SPEC) {
     override var name                 = "DiziPal"
@@ -51,23 +53,61 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     private val cloudflareKiller by lazy { CloudflareKiller() }
     private val interceptor      by lazy { CloudflareInterceptor(cloudflareKiller) }
 
+    /**
+     * Cloudflare doğrulamasını yalnızca BİR kez ve sırayla çözer.
+     *
+     * Eskiden ana sayfadaki 13 kategorinin her biri ayrı ayrı gizli WebView açıp ~60 sn bekliyordu.
+     * WebView'ı eski/kısıtlı olan cihazlarda (özellikle Android TV) doğrulama geçilemediği için
+     * istekler üst üste binip uygulamanın 120 sn'lik süresini aşıyor ve "Timed out waiting for
+     * 120000 ms" hatası çıkıyordu. Artık:
+     *  - aynı anda yalnızca bir çözüm denemesi yapılır, diğerleri onun kazandığı çerezi kullanır;
+     *  - deneme başarısız olursa bir süre yeni WebView açılmaz, istek hemen anlaşılır bir hatayla döner.
+     */
     class CloudflareInterceptor(private val cloudflareKiller: CloudflareKiller): Interceptor {
+        private val solveLock = Any()
+
+        @Volatile
+        private var failedUntil = 0L
+
+        private fun isChallenge(response: Response): Boolean {
+            if (response.header("Cf-Mitigated").equals("challenge", ignoreCase = true)) return true
+            if (response.code != 403 && response.code != 503) return false
+            val bodyText = response.peekBody(256 * 1024).string()
+            return bodyText.contains("Just a moment", ignoreCase = true) ||
+                bodyText.contains("challenges.cloudflare.com", ignoreCase = true) ||
+                bodyText.contains("cf-chl-", ignoreCase = true)
+        }
+
         override fun intercept(chain: Interceptor.Chain): Response {
             val request  = chain.request()
             val response = chain.proceed(request)
-            val isCfHeader = response.header("Cf-Mitigated").equals("challenge", ignoreCase = true)
-            val bodyText = response.peekBody(1024 * 1024).string()
+            if (!isChallenge(response)) return response
+            response.close()
 
-            if (isCfHeader ||
-                bodyText.contains("Just a moment", ignoreCase = true) ||
-                bodyText.contains("challenges.cloudflare.com", ignoreCase = true) ||
-                bodyText.contains("cf-chl-", ignoreCase = true)
-            ) {
-                response.close()
-                return cloudflareKiller.intercept(chain)
+            if (System.currentTimeMillis() < failedUntil) throw IOException(CF_FAILED_MESSAGE)
+
+            synchronized(solveLock) {
+                // Beklerken başka bir istek doğrulamayı geçmiş olabilir; CloudflareKiller
+                // kayıtlı çerez varsa WebView açmadan onu kullanır.
+                if (System.currentTimeMillis() < failedUntil) throw IOException(CF_FAILED_MESSAGE)
+                val solved = cloudflareKiller.intercept(chain)
+                if (isChallenge(solved)) {
+                    solved.close()
+                    failedUntil = System.currentTimeMillis() + CF_RETRY_COOLDOWN_MS
+                    Log.w("DiziPal", "Cloudflare doğrulaması geçilemedi: ${request.url.host}")
+                    throw IOException(CF_FAILED_MESSAGE)
+                }
+                failedUntil = 0L
+                return solved
             }
+        }
 
-            return response
+        private companion object {
+            const val CF_RETRY_COOLDOWN_MS = 2 * 60 * 1000L
+            const val CF_FAILED_MESSAGE =
+                "DiziPal Cloudflare doğrulaması bu cihazda geçilemedi. " +
+                    "\"Tarayıcıda aç\" ile siteyi bir kez açıp doğrulamayı tamamlayın, sonra " +
+                    "\"Yeniden bağlan\"a basın. Sorun sürerse Android System WebView'ı güncelleyin."
         }
     }
 
@@ -186,8 +226,10 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
                     "Content-Type" to "application/json",
                     "Accept" to "application/json, text/plain, */*",
                     "Referer" to "${base}/",
-                    "Origin" to base
+                    "Origin" to base,
+                    "User-Agent" to (WebViewResolver.webViewUserAgent ?: FALLBACK_USER_AGENT)
                 ),
+                interceptor = interceptor,
                 requestBody = jsonPayload.toRequestBody("application/json; charset=utf-8".toMediaType())
             )
 
@@ -493,7 +535,9 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
 
     private fun getHeaders(baseUrl: String): Map<String, String> {
         return mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            // cf_clearance çerezi, doğrulamayı geçen WebView'ın User-Agent'ına bağlıdır. Farklı bir UA
+            // gönderilirse Cloudflare çerezi reddeder ve doğrulama sonsuz döngüye girer.
+            "User-Agent" to (WebViewResolver.webViewUserAgent ?: FALLBACK_USER_AGENT),
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
             "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.8",
             "Referer" to baseUrl
@@ -501,6 +545,9 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     }
 
     companion object {
+        private const val FALLBACK_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
         val SPEC = SourceSpec(
             key = "dizipal",
             identityMarker = "dizipal",

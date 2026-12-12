@@ -55,9 +55,15 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
         override fun intercept(chain: Interceptor.Chain): Response {
             val request  = chain.request()
             val response = chain.proceed(request)
-            val doc      = Jsoup.parse(response.peekBody(1024 * 1024).string())
+            val isCfHeader = response.header("Cf-Mitigated").equals("challenge", ignoreCase = true)
+            val bodyText = response.peekBody(1024 * 1024).string()
 
-            if (doc.html().contains("Just a moment")) {
+            if (isCfHeader ||
+                bodyText.contains("Just a moment", ignoreCase = true) ||
+                bodyText.contains("challenges.cloudflare.com", ignoreCase = true) ||
+                bodyText.contains("cf-chl-", ignoreCase = true)
+            ) {
+                response.close()
                 return cloudflareKiller.intercept(chain)
             }
 

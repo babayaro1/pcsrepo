@@ -1,14 +1,23 @@
 {
-  "generatedAt": "2026-12-11T23:08:01Z",
+  "generatedAt": "2026-12-12T00:03:05Z",
   "sources": {
     "open_movies": {
       "url": "https://download.blender.org",
-      "checkedAt": "2026-12-11T23:08:01Z",
+      "checkedAt": "2026-12-12T00:03:05Z",
       "httpStatus": 200,
       "state": "ok",
       "error": null,
       "ok": true,
-      "responseMs": 271
+      "responseMs": 328
+    },
+    "jetfilmizle": {
+      "url": "https://jetfilmizle.eu",
+      "checkedAt": "2026-12-12T00:03:05Z",
+      "httpStatus": 200,
+      "state": "ok",
+      "error": null,
+      "ok": true,
+      "responseMs": 305
     }
   }
 }

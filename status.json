@@ -1,23 +1,14 @@
 {
-  "generatedAt": "2026-12-17T19:17:51Z",
+  "generatedAt": "2026-12-17T21:56:46Z",
   "sources": {
     "dizipal": {
       "url": "https://dizipal1606.com",
-      "checkedAt": "2026-12-17T19:17:51Z",
+      "checkedAt": "2026-12-17T21:56:46Z",
       "httpStatus": 403,
       "state": "http_error",
       "error": "HTTP 403 Forbidden",
       "ok": false,
-      "responseMs": 137
-    },
-    "hdfilmcehennemi": {
-      "url": "https://www.hdfilmcehennemi.nl",
-      "checkedAt": "2026-12-17T19:17:51Z",
-      "httpStatus": 451,
-      "state": "http_error",
-      "error": "HTTP 451 Unavailable For Legal Reasons",
-      "ok": false,
-      "responseMs": 86
+      "responseMs": 126
     }
   }
 }

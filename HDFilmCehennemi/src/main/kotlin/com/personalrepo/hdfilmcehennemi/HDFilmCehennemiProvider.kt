@@ -58,8 +58,14 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
     override val supportedSyncNames   = setOf(SyncIdName.Imdb)
 
     override var sequentialMainPage = true        // * https://recloudstream.github.io/dokka/-cloudstream/com.lagradost.cloudstream3/-main-a-p-i/index.html#-2049735995%2FProperties%2F101969414
-    override var sequentialMainPageDelay       = 150L  // ? 0.15 saniye
-    override var sequentialMainPageScrollDelay = 150L  // ? 0.15 saniye
+    override var sequentialMainPageDelay       = 0L
+    override var sequentialMainPageScrollDelay = 0L
+
+    private val jsonMapper by lazy {
+        ObjectMapper().registerModule(KotlinModule.Builder().build()).apply {
+            configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+        }
+    }
 
     // ! CloudFlare v2
     private val cloudflareKiller by lazy { CloudflareKiller() }
@@ -73,7 +79,7 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
             if (!looksLikeHtml && response.code !in 403..503) return response
 
             val isCfHeader = response.header("Cf-Mitigated").equals("challenge", ignoreCase = true)
-            val html = response.peekBody(256 * 1024).string()
+            val html = response.peekBody(32 * 1024).string()
             val lower = html.lowercase()
             val challengePage = isCfHeader ||
                 lower.contains("just a moment") ||
@@ -164,8 +170,6 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         resolveDomain()
-        val objectMapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
-        objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
         val url = absoluteUrl(request.data.replace("sayfano", page.toString()))
         val headers = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
@@ -175,7 +179,7 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
         val doc = app.get(url, headers = headers, referer = mainUrl, interceptor = interceptor)
         val home: List<SearchResponse>?
         if (!doc.toString().contains("Sayfa Bulunamadı")) {
-            val aa: HDFC = objectMapper.readValue(doc.toString())
+            val aa: HDFC = jsonMapper.readValue(doc.toString())
             val document = Jsoup.parse(aa.html)
 
             home = document.select("a").mapNotNull { it.toSearchResult() }
@@ -550,7 +554,7 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
         val embeds = ArrayList<HdfcSources.Embed>()
         val fromApi = coroutineScope {
             buttons.map { button ->
-                async { withTimeoutOrNull(20_000L) { fetchEmbed(button, pageUrl) } }
+                async { withTimeoutOrNull(10_000L) { fetchEmbed(button, pageUrl) } }
             }.awaitAll()
         }
         fromApi.filterNotNull().forEach { e -> if (embeds.none { it.url == e.url }) embeds.add(e) }
@@ -567,7 +571,7 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
 
         val resolved = coroutineScope {
             embeds.map { e ->
-                async { withTimeoutOrNull(35_000L) { PlayerResolver.resolve(e.url, pageUrl, e.label, interceptor) } }
+                async { withTimeoutOrNull(15_000L) { PlayerResolver.resolve(e.url, pageUrl, e.label, interceptor) } }
             }.awaitAll()
         }
 

@@ -48,6 +48,11 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
     override val hasQuickSearch = true
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
+    // Cloudflare tek tek çözülsün; paralel 14 istek CloudflareKiller'ı kilitlemesin
+    override var sequentialMainPage = true
+    override var sequentialMainPageDelay = 150L
+    override var sequentialMainPageScrollDelay = 150L
+
     private val cloudflareKiller by lazy { CloudflareKiller() }
     private val interceptor by lazy { CloudflareInterceptor(cloudflareKiller) }
     private val mapper by lazy { jacksonObjectMapper() }
@@ -100,8 +105,14 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse = withSource { base ->
-        val targetUrl = resolveTargetUrl(base, request.data)
-        val document = app.get(targetUrl, interceptor = interceptor).document
+        val baseCategoryUrl = resolveTargetUrl(base, request.data)
+        val targetUrl = if (page > 1) "${baseCategoryUrl.trimEnd('/')}/page/$page" else baseCategoryUrl
+        val document = app.get(
+            targetUrl,
+            timeout = 15000,
+            interceptor = interceptor,
+            headers = getHeaders(base),
+        ).document
         val home = document.select("div.section-content a.poster").mapNotNull { it.toSearchResult() }
         newHomePageResponse(request.name, home)
     }
@@ -295,6 +306,13 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
 
         true
     }
+
+    private fun getHeaders(baseUrl: String): Map<String, String> = mapOf(
+        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.8",
+        "Referer" to "${baseUrl.trimEnd('/')}/",
+    )
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class SubSource(

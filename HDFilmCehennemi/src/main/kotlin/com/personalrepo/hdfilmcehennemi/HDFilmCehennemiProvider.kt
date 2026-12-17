@@ -172,9 +172,8 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
         resolveDomain()
         val url = absoluteUrl(request.data.replace("sayfano", page.toString()))
         val headers = mapOf(
-            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
-            "user-agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
-            "Accept" to "*/*", "X-Requested-With" to "fetch"
+            "Accept" to "*/*",
+            "X-Requested-With" to "fetch"
         )
         val doc = app.get(url, headers = headers, referer = mainUrl, interceptor = interceptor)
         val home: List<SearchResponse>?
@@ -204,7 +203,6 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
         val responseText = app.get(
             "${mainUrl}/search?q=$encoded",
             headers = mapOf(
-                "User-Agent"       to USER_AGENT,
                 "X-Requested-With" to "fetch",
                 "Content-Type"     to "application/json"
             ),
@@ -317,7 +315,6 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
         val document = app.get(
             pageUrl,
             headers = mapOf(
-                "User-Agent" to USER_AGENT,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.8"
             ),
@@ -536,7 +533,6 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
         val response = app.get(
             requestedUrl,
             headers = mapOf(
-                "User-Agent" to USER_AGENT,
                 "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.8"
             ),
@@ -593,7 +589,6 @@ class HDFilmCehennemiProvider : DynamicMainAPI(SPEC) {
             app.get(
                 "${originOf(pageUrl) ?: mainUrl}/video/${button.videoId}/",
                 headers = mapOf(
-                    "User-Agent" to USER_AGENT,
                     "X-Requested-With" to "fetch",
                     "Accept" to "*/*",
                     "Content-Type" to "application/json"

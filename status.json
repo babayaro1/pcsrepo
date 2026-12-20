@@ -1,14 +1,14 @@
 {
-  "generatedAt": "2026-12-20T05:17:15Z",
+  "generatedAt": "2026-12-20T10:52:50Z",
   "sources": {
     "dizipal": {
-      "url": "https://dizipal1606.com",
-      "checkedAt": "2026-12-20T05:17:15Z",
+      "url": "https://dizipal1608.com",
+      "checkedAt": "2026-12-20T10:52:50Z",
       "httpStatus": 403,
       "state": "http_error",
       "error": "HTTP 403 Forbidden",
       "ok": false,
-      "responseMs": 155
+      "responseMs": 85
     }
   }
 }

@@ -4,7 +4,8 @@ name: Kaynak Durumu
 
 on:
   schedule:
-    - cron: '23 * * * *'   # Saatte bir, yoğun saat başlangıcından uzakta
+    - cron: '0 8,17 * * *'   # Her gün Türkiye saatiyle 08:00 ve 17:00
+      timezone: 'Europe/Istanbul'
   workflow_dispatch:
   push:
     branches: [main, master]

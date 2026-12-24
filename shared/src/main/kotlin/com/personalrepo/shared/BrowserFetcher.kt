@@ -7,6 +7,8 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.CompletableDeferred
@@ -43,12 +45,15 @@ object BrowserFetcher {
 
     private val main = Handler(Looper.getMainLooper())
     private val originLock = Mutex()
+    // A single WebView cannot safely navigate to another origin during an active fetch.
+    private val requestLock = Mutex()
     private val pending = ConcurrentHashMap<String, CompletableDeferred<BrowserResponse>>()
     private val ids = AtomicLong()
 
     // Yalnızca ana iş parçacığında erişilir.
     private var webView: WebView? = null
     private var pageWaiter: CompletableDeferred<Unit>? = null
+    private var loadingOrigin: String? = null
 
     @Volatile
     private var readyOrigin: String? = null
@@ -77,7 +82,7 @@ object BrowserFetcher {
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         timeoutMs: Long = 30_000L,
-    ): BrowserResponse {
+    ): BrowserResponse = requestLock.withLock {
         ensureOrigin(originOf(url))
 
         val id = "r${ids.incrementAndGet()}"
@@ -105,7 +110,7 @@ object BrowserFetcher {
             }
         }
 
-        return try {
+        try {
             withTimeout(timeoutMs) { result.await() }
         } catch (e: TimeoutCancellationException) {
             pending.remove(id)
@@ -123,6 +128,7 @@ object BrowserFetcher {
                 try {
                     val wv = webView ?: createWebView(context).also { webView = it }
                     pageWaiter = waiter
+                    loadingOrigin = origin
                     wv.loadUrl("$origin/robots.txt")
                 } catch (e: Throwable) {
                     waiter.completeExceptionally(IOException("WebView açılamadı: ${e.message}"))
@@ -147,12 +153,19 @@ object BrowserFetcher {
         wv.addJavascriptInterface(Bridge(), BRIDGE)
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
+                if (url == null || runCatching { originOf(url) }.getOrNull() != loadingOrigin) return
                 // Cloudflare doğrulama sayfasıysa kendi kendine çözülüp sayfayı yeniden yükler; bekle.
                 view.evaluateJavascript("document.title") { title ->
                     val t = title ?: ""
                     val isChallenge = t.contains("Just a moment", true) ||
                         t.contains("Bir dakika", true) || t.contains("Attention Required", true)
                     if (!isChallenge) pageWaiter?.complete(Unit)
+                }
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame && request.url?.toString()?.startsWith("${loadingOrigin}/") == true) {
+                    pageWaiter?.completeExceptionally(IOException("Site tarayıcıda açılamadı: ${error.description}"))
                 }
             }
 

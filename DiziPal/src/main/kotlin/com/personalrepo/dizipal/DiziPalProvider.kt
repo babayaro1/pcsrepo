@@ -17,7 +17,6 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
-import com.lagradost.cloudstream3.fixUrlNull
 import com.lagradost.cloudstream3.mainPageOf
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.newEpisode
@@ -37,6 +36,7 @@ import java.io.IOException
 import java.net.URI
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 
 class DiziPalProvider : DynamicMainAPI(SPEC) {
     override var name                 = "DiziPal"
@@ -52,6 +52,36 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
 
     /** OkHttp'nin Cloudflare tarafından engellendiği alan adları: bunlar için doğrudan tarayıcı kullanılır. */
     private val browserHosts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    /** Prefer a browser-verified newer address until sources.json is updated. */
+    private suspend fun <T> withDiziPalSource(block: suspend (String) -> T): T = withSource { configured ->
+        val active = DiziPalDomainFallback.preferred(configured)
+        try {
+            mainUrl = active
+            block(active)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (first: Exception) {
+            if (active != configured) {
+                try {
+                    mainUrl = configured
+                    val result = block(configured)
+                    DiziPalDomainFallback.forget(active)
+                    return@withSource result
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Both known addresses failed; scan successors below.
+                }
+            }
+            val discovered = DiziPalDomainFallback.discover(active)
+            if (discovered == null) throw first
+            mainUrl = discovered
+            val result = block(discovered)
+            DiziPalDomainFallback.remember(discovered)
+            result
+        }
+    }
 
     private fun looksLikeChallenge(code: Int, cfMitigated: String?, body: String): Boolean {
         if (cfMitigated.equals("challenge", ignoreCase = true)) return true
@@ -85,12 +115,16 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
                 app.get(url, headers = headers, timeout = HTTP_TIMEOUT_S)
             }
             val text = res.text
-            if (!looksLikeChallenge(res.code, res.headers["Cf-Mitigated"], text)) return text
-            Log.w("DiziPal", "Cloudflare doğrudan isteği engelledi, tarayıcıya geçiliyor: $host")
+            if (res.code in 200..299 && !looksLikeChallenge(res.code, res.headers["Cf-Mitigated"], text)) return text
+            if (res.code != 403 && res.code != 503 && !looksLikeChallenge(res.code, res.headers["Cf-Mitigated"], text)) {
+                throw IOException("DiziPal HTTP ${res.code}: $url")
+            }
+            Log.w("DiziPal", "Doğrudan istek ${res.code} ile engellendi, tarayıcıya geçiliyor: $host")
             browserHosts.add(host)
         }
         val r = BrowserFetcher.fetch(url, method, extraHeaders, body)
         if (looksLikeChallenge(r.status, null, r.body)) throw IOException(CF_FAILED_MESSAGE)
+        if (r.status !in 200..299) throw IOException("DiziPal tarayıcı HTTP ${r.status}: $url")
         return r.body
     }
 
@@ -120,7 +154,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
         return cleanBase + rel
     }
 
-    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse = withSource { base ->
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse = withDiziPalSource { base ->
         val categoryUrl = resolveTargetUrl(base, request.data)
         val url = if (page > 1) {
             if (categoryUrl.contains("?")) "${categoryUrl}&page=$page" else "${categoryUrl}?page=$page"
@@ -157,7 +191,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     }
 
     private fun Element.toCardSearchResult(): SearchResponse? {
-        val href = fixUrlNull(this.attr("href")) ?: return null
+        val href = this.absUrl("href").takeIf { it.isNotBlank() } ?: return null
         if (!href.contains("/series/") && !href.contains("/movies/") && !href.contains("/bolum/")) return null
 
         val title = this.selectFirst("span.tt")?.text()?.trim()
@@ -167,7 +201,8 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             ?: return null
 
         val imgEl = this.selectFirst("img")
-        val posterUrl = fixUrlNull(imgEl?.attr("src")?.ifEmpty { null } ?: imgEl?.attr("data-src"))
+        val posterUrl = imgEl?.absUrl("src")?.takeIf { it.isNotBlank() }
+            ?: imgEl?.absUrl("data-src")?.takeIf { it.isNotBlank() }
 
         return when {
             href.contains("/series/") -> {
@@ -196,7 +231,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
         }
     }
 
-    override suspend fun search(query: String): List<SearchResponse> = withSource { base ->
+    override suspend fun search(query: String): List<SearchResponse> = withDiziPalSource { base ->
         try {
             val jsonPayload = jacksonObjectMapper().writeValueAsString(
                 mapOf("action" to "searchContent", "params" to listOf(query))
@@ -219,20 +254,20 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             val resultArrayNode = rootNode.get("result")
 
             if (resultArrayNode == null || !resultArrayNode.isArray) {
-                return@withSource emptyList()
+                return@withDiziPalSource emptyList()
             }
 
             val searchItems: List<SearchItem> = mapper.readValue(resultArrayNode.traverse())
             searchItems.map { it.toPostSearchResult(base) }
         } catch (e: Exception) {
             Log.e("DiziPal", "Arama Hatası: ${e.message}")
-            emptyList()
+            throw e
         }
     }
 
     override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
 
-    override suspend fun load(url: String): LoadResponse? = withSource { base ->
+    override suspend fun load(url: String): LoadResponse? = withDiziPalSource { base ->
         val targetUrl = resolveTargetUrl(base, url)
         val document = Jsoup.parse(fetchText(targetUrl, base), targetUrl)
         val html = document.html()
@@ -245,7 +280,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             ?: document.selectFirst("h1")?.text()?.trim()
             ?: document.selectFirst("div.flex h2")?.text()?.trim()
             ?: document.selectFirst("span.tt")?.text()?.trim()
-            ?: return@withSource null
+            ?: throw IOException("DiziPal içerik başlığı bulunamadı: $targetUrl")
 
         val poster = jsonLd?.optString("image")?.takeIf { it.isNotBlank() }
             ?: document.selectFirst("div.hero img")?.attr("src")
@@ -312,7 +347,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             // Fallback: DOM üzerindeki bölüm linkleri
             if (episodes.isEmpty()) {
                 document.select("a[href*='/bolum/']").forEach { link ->
-                    val epHref = fixUrlNull(link.attr("href")) ?: return@forEach
+                    val epHref = link.absUrl("href").takeIf { it.isNotBlank() } ?: return@forEach
                     val text = link.text().trim()
                     val sNum = Regex("""(\d+)\.\s*Sezon""").find(text)?.groupValues?.get(1)?.toIntOrNull()
                         ?: Regex("""(\d+)x\d+""").find(epHref)?.groupValues?.get(1)?.toIntOrNull()
@@ -382,7 +417,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
         isCasting: Boolean,
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
-    ): Boolean = withSource { base ->
+    ): Boolean = withDiziPalSource { base ->
         val targetUrl = resolveTargetUrl(base, data)
         Log.d("DiziPal", "--> loadLinks ÇAĞRILDI. Gelen URL: $targetUrl")
         val html = fetchText(targetUrl, base)
@@ -423,16 +458,22 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             }
             Log.d("DiziPal", "--> Extractor'a gönderilen Final URL: $iframeUrl")
 
+            var emitted = 0
             DizipalPlayer().getUrl(
                 url = iframeUrl,
                 referer = targetUrl,
                 subtitleCallback = subtitleCallback,
-                callback = callback
+                callback = { link ->
+                    emitted++
+                    callback(link)
+                }
             )
+            if (emitted == 0) throw IOException("DiziPal oynatıcı kaynak üretmedi: $targetUrl")
         } else {
             Log.e("DiziPal", "--> HATA: iframeUrl tamamen BOŞ. Video linki bulunamadı!")
+            throw IOException("DiziPal oynatıcı bağlantısı bulunamadı")
         }
-        return@withSource true
+        return@withDiziPalSource true
     }
 
     private fun String.decodeHex(): ByteArray {

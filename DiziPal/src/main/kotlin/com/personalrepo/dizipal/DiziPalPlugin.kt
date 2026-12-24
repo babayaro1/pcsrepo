@@ -12,6 +12,7 @@ class DiziPalPlugin : Plugin() {
     override fun load(context: Context) {
         SourcesRuntime.init(context, BuildConfig.SOURCES_URL)
         BrowserFetcher.init(context)
+        DiziPalDomainFallback.init(context)
 
         registerMainAPI(DiziPalProvider())
         registerExtractorAPI(DizipalPlayer())

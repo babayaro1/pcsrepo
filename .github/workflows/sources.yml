@@ -1,17 +1,18 @@
 name: Kaynak Durumu
 
-# Yetkili kaynakların erişilebilirliğini düzenli kontrol eder ve sonucu status.json'a yazar.
-# sources.json değiştiğinde de çalışır; yeniden derleme tetiklemez.
+# DiziPal adresini doğrulayarak günceller ve kaynakların durumunu raporlar.
 
 on:
   schedule:
-    - cron: '23 */6 * * *'   # 6 saatte bir
+    - cron: '23 * * * *'   # Saatte bir, yoğun saat başlangıcından uzakta
   workflow_dispatch:
   push:
     branches: [main, master]
     paths:
       - 'sources.json'
       - 'scripts/sources_tool.py'
+      - 'scripts/discover_dizipal.py'
+      - 'scripts/test_discover_dizipal.py'
 
 concurrency:
   group: sources-status
@@ -31,18 +32,25 @@ jobs:
         continue-on-error: true
         run: python3 scripts/sources_tool.py validate
 
+      - name: Adres keşif testleri
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: DiziPal adresini keşfet
+        if: steps.validate.outcome == 'success'
+        run: python3 scripts/discover_dizipal.py
+
       - name: Erişilebilirlik kontrolü
         run: python3 scripts/sources_tool.py check --keep-if-unchanged
 
-      - name: status.json'u kaydet
+      - name: sources.json ve status.json'u kaydet
         run: |
-          if git diff --quiet -- status.json; then
-            echo "status.json değişmedi."
+          if git diff --quiet -- sources.json status.json; then
+            echo "Kaynak adresi ve durum değişmedi."
           else
             git config user.email "actions@github.com"
             git config user.name "GitHub Actions"
-            git add status.json
-            git commit -m "Kaynak durumu güncellendi [skip ci]"
+            git add sources.json status.json
+            git commit -m "DiziPal adresi ve kaynak durumu güncellendi [skip ci]"
             git pull --rebase --quiet
             git push
           fi

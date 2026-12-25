@@ -57,6 +57,15 @@ class SourceResolverTest {
     }
 
     @Test
+    fun configuredCandidateRemainsAvailableWhenStandardProbeIsBlocked() {
+        siteA.route("/probe", status = 403, body = "Forbidden")
+        val resolver = resolver()
+
+        assertNull(resolver.resolve(spec).baseUrl)
+        assertEquals(siteA.base, resolver.configuredCandidate(spec))
+    }
+
+    @Test
     fun secondCallWithinTtlUsesCacheWithoutNetwork() {
         val resolver = resolver()
         resolver.resolve(spec)

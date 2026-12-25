@@ -102,6 +102,11 @@ class SourceResolver(
     /** Son bilinen sonuçlar (ayar ekranı için). */
     fun lastResult(key: String): Resolution? = lastResults[key]
 
+    /** Yapılandırmadaki aday adresi döndürür; ağ üzerinden site doğrulaması YAPMAZ.
+     * Çağıran, bu adresi kullanmadan önce kendi doğrulamasını yapmak zorundadır.
+     */
+    fun configuredCandidate(spec: SourceSpec): String? = loadConfig(false).accepted[spec.key]
+
     /** Önbelleği geçersiz kılarak tüm kaynakları yeniden çözer. Her kaynak bağımsızdır. */
     fun refreshAll(specs: List<SourceSpec>): List<Resolution> = specs.map { resolve(it, forceRefresh = true) }
 

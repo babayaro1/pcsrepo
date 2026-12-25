@@ -48,6 +48,22 @@ object DiziPalDomainFallback {
         if (number(url) != null) prefs?.edit()?.putString(PREF_URL, url)?.apply()
     }
 
+    /** Check a configured candidate in the same browser used by the provider. */
+    suspend fun verify(url: String): Boolean {
+        if (number(url) == null) return false
+        return try {
+            val response = withTimeoutOrNull(PROBE_TIMEOUT_MS) {
+                BrowserFetcher.fetch("$url/", timeoutMs = PROBE_TIMEOUT_MS)
+            }
+            response != null && response.status == 200 && looksLikeSite(response.body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "Adres adayı doğrulanamadı: $url (${e.javaClass.simpleName})")
+            false
+        }
+    }
+
     /** Try the next numbered domains. An HTTP or Cloudflare error never promotes a candidate. */
     suspend fun discover(start: String): String? = discoveryLock.withLock {
         val from = number(start) ?: return@withLock null
@@ -64,19 +80,10 @@ object DiziPalDomainFallback {
             var found: String? = null
             for (n in high + 1..high + LOOKAHEAD) {
                 val candidate = "https://dizipal$n.com"
-                try {
-                    val response = withTimeoutOrNull(PROBE_TIMEOUT_MS) {
-                        BrowserFetcher.fetch("$candidate/", timeoutMs = PROBE_TIMEOUT_MS)
-                    }
-                    if (response != null && response.status == 200 && looksLikeSite(response.body)) {
-                        Log.i(TAG, "Yeni DiziPal adresi tarayıcıda doğrulandı: $candidate")
-                        found = candidate
-                        break
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.d(TAG, "Adres adayı doğrulanamadı: $candidate (${e.javaClass.simpleName})")
+                if (verify(candidate)) {
+                    Log.i(TAG, "Yeni DiziPal adresi tarayıcıda doğrulandı: $candidate")
+                    found = candidate
+                    break
                 }
             }
             found

@@ -5,6 +5,7 @@ package com.personalrepo.dizipal
 import com.personalrepo.shared.DynamicMainAPI
 import com.personalrepo.shared.SourceSpec
 import com.personalrepo.shared.BrowserFetcher
+import com.personalrepo.shared.SourcesRuntime
 
 import android.util.Log
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -37,6 +38,8 @@ import java.net.URI
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class DiziPalProvider : DynamicMainAPI(SPEC) {
     override var name                 = "DiziPal"
@@ -54,32 +57,62 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
     private val browserHosts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     /** Prefer a browser-verified newer address until sources.json is updated. */
-    private suspend fun <T> withDiziPalSource(block: suspend (String) -> T): T = withSource { configured ->
-        val active = DiziPalDomainFallback.preferred(configured)
+    private suspend fun <T> withDiziPalSource(block: suspend (String) -> T): T {
         try {
-            mainUrl = active
-            block(active)
+            return withSource { configured ->
+                val active = DiziPalDomainFallback.preferred(configured)
+                try {
+                    mainUrl = active
+                    block(active)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (first: Exception) {
+                    if (active != configured) {
+                        try {
+                            mainUrl = configured
+                            val result = block(configured)
+                            DiziPalDomainFallback.forget(active)
+                            return@withSource result
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Both known addresses failed; scan successors below.
+                        }
+                    }
+                    val discovered = DiziPalDomainFallback.discover(active)
+                    if (discovered == null) throw first
+                    mainUrl = discovered
+                    val result = block(discovered)
+                    DiziPalDomainFallback.remember(discovered)
+                    result
+                }
+            }
         } catch (e: CancellationException) {
             throw e
-        } catch (first: Exception) {
-            if (active != configured) {
+        } catch (failure: Exception) {
+            // SourceResolver can fail before withSource enters its block (DNS/HTTP 403).
+            // In that case verify the configured address with the TV browser, then scan.
+            val configured = withContext(Dispatchers.IO) {
+                SourcesRuntime.resolver.configuredCandidate(SPEC)
+            } ?: throw failure
+            val active = DiziPalDomainFallback.preferred(configured)
+            if (DiziPalDomainFallback.verify(active)) {
                 try {
-                    mainUrl = configured
-                    val result = block(configured)
-                    DiziPalDomainFallback.forget(active)
-                    return@withSource result
+                    mainUrl = active
+                    val result = block(active)
+                    DiziPalDomainFallback.remember(active)
+                    return result
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // Both known addresses failed; scan successors below.
+                    // Verified homepage alone does not guarantee the requested page works.
                 }
             }
-            val discovered = DiziPalDomainFallback.discover(active)
-            if (discovered == null) throw first
+            val discovered = DiziPalDomainFallback.discover(active) ?: throw failure
             mainUrl = discovered
             val result = block(discovered)
             DiziPalDomainFallback.remember(discovered)
-            result
+            return result
         }
     }
 

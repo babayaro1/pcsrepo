@@ -1,3 +1,4 @@
+import io
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -68,6 +69,46 @@ class DiscoverDiziPalTests(unittest.TestCase):
         class Opener:
             def open(self, request, timeout):
                 return Redirect()
+
+        with patch("discover_dizipal.urllib.request.build_opener", return_value=Opener()):
+            self.assertIsNone(probe("https://dizipal1612.com"))
+
+    def test_forward_redirect_to_cloudflare_challenge_is_accepted(self):
+        class Redirect:
+            status = 301
+            headers = {"Location": "https://dizipal1613.com/"}
+
+            def close(self):
+                pass
+
+        class Opener:
+            def open(self, request, timeout):
+                if "1612.com" in request.full_url:
+                    return Redirect()
+                raise HTTPError(
+                    request.full_url,
+                    403,
+                    "Forbidden",
+                    {"Cf-Mitigated": "challenge"},
+                    io.BytesIO(b"Cloudflare challenge"),
+                )
+
+        with patch("discover_dizipal.urllib.request.build_opener", return_value=Opener()):
+            self.assertEqual(probe("https://dizipal1612.com"), "https://dizipal1613.com")
+
+    def test_redirect_to_plain_403_is_rejected(self):
+        class Redirect:
+            status = 301
+            headers = {"Location": "https://dizipal1613.com/"}
+
+            def close(self):
+                pass
+
+        class Opener:
+            def open(self, request, timeout):
+                if "1612.com" in request.full_url:
+                    return Redirect()
+                raise HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b""))
 
         with patch("discover_dizipal.urllib.request.build_opener", return_value=Opener()):
             self.assertIsNone(probe("https://dizipal1612.com"))

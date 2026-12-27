@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Find a verified successor to the DiziPal address in sources.json.
 
-Only a working page with the expected site structure can replace the current
-address. DNS success, a redirect alone, and Cloudflare challenge pages are not
-proof that a candidate works.
+An expected site page can replace the current address. A forward redirect from
+the configured address to another numbered DiziPal host is also accepted when
+the target answers with a Cloudflare challenge. A challenge on a standalone
+candidate is not proof that the candidate works.
 """
 
 import argparse
@@ -48,11 +49,12 @@ def site_looks_valid(html):
 
 
 def probe(url, timeout=8):
-    """Return a verified final base URL, or None. Redirects stay in the number series."""
+    """Return a verified base URL, or None. Redirects stay in the number series."""
     opener = urllib.request.build_opener(NoRedirect())
     current = url.rstrip("/")
     if domain_number(current) is None:
         return None
+    redirected = False
 
     for _ in range(4):
         request = urllib.request.Request(
@@ -75,11 +77,25 @@ def probe(url, timeout=8):
                 target = urllib.parse.urljoin(current + "/", location)
                 parsed = urllib.parse.urlsplit(target)
                 next_base = f"{parsed.scheme}://{parsed.netloc}"
-                if domain_number(next_base) is None or parsed.username or parsed.password:
+                next_number = domain_number(next_base)
+                if (
+                    next_number is None
+                    or next_number <= domain_number(current)
+                    or parsed.username
+                    or parsed.password
+                ):
                     return None
                 current = next_base
+                redirected = True
                 continue
             if status != 200:
+                if (
+                    redirected
+                    and status in (403, 503)
+                    and response.headers.get("Cf-Mitigated", "").lower() == "challenge"
+                ):
+                    print(f"  {current}: eski adresten yönlendirme + Cloudflare doğrulaması")
+                    return current
                 print(f"  {current}: HTTP {status}; doğrulanmadı")
                 return None
             content_type = response.headers.get("Content-Type", "").lower()

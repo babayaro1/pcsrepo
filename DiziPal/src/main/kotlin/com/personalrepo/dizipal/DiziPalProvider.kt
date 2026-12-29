@@ -28,6 +28,7 @@ import com.lagradost.cloudstream3.newTvSeriesLoadResponse
 import com.lagradost.cloudstream3.newTvSeriesSearchResponse
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Interceptor
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,6 +56,9 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
 
     /** OkHttp'nin Cloudflare tarafından engellendiği alan adları: bunlar için doğrudan tarayıcı kullanılır. */
     private val browserHosts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor? =
+        if (extractorLink.source == name) DiziPalVideoInterceptor() else null
 
     /** Prefer a browser-verified newer address until sources.json is updated. */
     private suspend fun <T> withDiziPalSource(block: suspend (String) -> T): T {
@@ -452,7 +456,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
         callback: (ExtractorLink) -> Unit
     ): Boolean = withDiziPalSource { base ->
         val targetUrl = resolveTargetUrl(base, data)
-        Log.d("DiziPal", "--> loadLinks ÇAĞRILDI. Gelen URL: $targetUrl")
+        Log.d("DiziPal", "--> loadLinks ÇAĞRILDI")
         val html = fetchText(targetUrl, base)
         val pageDoc = Jsoup.parse(html, targetUrl)
 
@@ -479,7 +483,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             }
         }
 
-        Log.d("DiziPal", "--> Elde edilen Ham Iframe URL: $iframeUrl")
+        Log.d("DiziPal", "--> Iframe bağlantısı çözüldü")
 
         if (iframeUrl.isNotEmpty()) {
             if (iframeUrl.startsWith("//")) {
@@ -489,7 +493,7 @@ class DiziPalProvider : DynamicMainAPI(SPEC) {
             } else if (!iframeUrl.startsWith("http")) {
                 iframeUrl = "https://$iframeUrl"
             }
-            Log.d("DiziPal", "--> Extractor'a gönderilen Final URL: $iframeUrl")
+            Log.d("DiziPal", "--> Iframe bağlantısı extractor'a gönderildi")
 
             var emitted = 0
             DizipalPlayer().getUrl(

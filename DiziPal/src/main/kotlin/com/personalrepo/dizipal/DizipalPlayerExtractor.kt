@@ -61,7 +61,7 @@ class DizipalPlayer : ExtractorApi() {
                 } else {
                     ""
                 }
-                Log.d("DiziPal", "--> Gate token hesaplandı: '$token' (gateN=$gateN, gateB=$gateB)")
+                Log.d("DiziPal", "--> Gate token hesaplandı")
 
                 // Altyazıları ayıkla
                 val subtitlesArr = npJson.optJSONArray("subtitles")
@@ -113,11 +113,11 @@ class DizipalPlayer : ExtractorApi() {
                                 masterUrl += "${sep}p=$token"
                             }
 
-                            Log.d("DiziPal", "--> Çözülen Master Video URL: $masterUrl")
+                            Log.d("DiziPal", "--> Video kaynağı hazır: $title")
 
                             callback.invoke(
                                 newExtractorLink(
-                                    source = name,
+                                    source = "DiziPal",
                                     name = "$name ($title)",
                                     url = masterUrl,
                                     type = ExtractorLinkType.M3U8
@@ -165,12 +165,10 @@ class DizipalPlayer : ExtractorApi() {
         }
 
         val playlistId = openPlayerRegex.find(response)?.groupValues?.get(1)
-        Log.d("DiziPal", "--> playlistId: $playlistId")
         if (playlistId != null) {
             val domainRegex = """https?://[^/]+""".toRegex()
             val domain = domainRegex.find(url)?.value ?: "https://dplayer82.site"
             val apiUrl = "$domain/source2.php?v=$playlistId"
-            Log.d("DiziPal", "--> apiUrl: $apiUrl")
             val apiResponse = app.get(
                 apiUrl,
                 referer = url,
@@ -190,7 +188,6 @@ class DizipalPlayer : ExtractorApi() {
                     } else if (!fileUrl.startsWith("http")) {
                         fileUrl = "https://$fileUrl"
                     }
-                    Log.d("DiziPal", "--> fileUrl: $fileUrl")
 
                     if (fileUrl.contains("m.php")) {
                         fileUrl = fileUrl.replace("m.php", "master.m3u8")
@@ -198,7 +195,7 @@ class DizipalPlayer : ExtractorApi() {
 
                     callback.invoke(
                         newExtractorLink(
-                            source = name,
+                            source = "DiziPal",
                             name = "DPlayer (Auto)",
                             url = fileUrl,
                             type = ExtractorLinkType.M3U8

@@ -117,6 +117,7 @@ subprojects {
         implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.13.1")
 
         testImplementation("junit:junit:4.13.2")
+        testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
     }
 }
 
